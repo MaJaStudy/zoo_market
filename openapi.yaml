@@ -1,0 +1,3462 @@
+openapi: 3.0.3
+
+info:
+  title: Zoo Market API
+  version: 1.0.0
+  description: |
+    REST API интернет-магазина зоотоваров «Zoo Market» (сеть «Зоология»).
+
+    Спецификация покрывает все модули целевого функционала:
+    - **Каталог и поиск** — товары, категории, остатки по магазинам, карта точек.
+    - **Коммерция** — корзина, оформление заказа, онлайн-оплата, самовывоз и курьерская доставка.
+    - **Лояльность** — бонусный счёт и история начислений/списаний.
+    - **Рекомендации** — сбор действий пользователя и персональная выдача.
+    - **Благотворительность** — приюты, разовые донаты и ежемесячные подписки.
+    - **Маркетплейс животных** — объявления заводчиков, модерация, бронирование и продвижение.
+    - **Партнёры** — ветклиники и услуги (груминг, выгул), слоты и запись.
+    - **Интеграции** — обмен с 1С (товары, остатки, накладные), вебхуки платёжного шлюза,
+      курьерской службы и МИС партнёров.
+
+    Авторизация — по номеру телефона (OTP), далее JWT (Bearer).
+  contact:
+    name: Zoo Market Team
+    email: dev@zoomarket.ru
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://api.zoomarket.ru/v1
+    description: Production (Yandex Cloud)
+  - url: https://sandbox-api.zoomarket.ru/v1
+    description: Sandbox / стенд для интеграций
+
+tags:
+  - name: Auth
+    description: Вход по номеру телефона (OTP) и обновление токенов
+  - name: Profile
+    description: Профиль клиента, адреса, избранное
+  - name: Catalog
+    description: Категории, товары, остатки по магазинам
+  - name: Stores
+    description: Магазины сети, самовывоз, карта точек
+  - name: Cart
+    description: Корзина покупателя
+  - name: Orders
+    description: Оформление и сопровождение заказов
+  - name: Payments
+    description: Платёжные сессии и статусы оплаты
+  - name: Delivery
+    description: Расчёт доставки, трекинг, получение заказа
+  - name: Loyalty
+    description: Бонусный счёт и операции программы лояльности
+  - name: Recommendations
+    description: Персональные рекомендации и события поведения
+  - name: Shelters
+    description: Приюты для животных
+  - name: Donations
+    description: Разовые донаты и ежемесячные подписки
+  - name: Listings
+    description: Объявления заводчиков о продаже животных
+  - name: Moderation
+    description: Очередь и решения модерации объявлений
+  - name: Partners
+    description: Ветклиники, груминг, выгул — партнёрские точки и слоты
+  - name: Appointments
+    description: Запись в ветклинику и на услуги
+  - name: Search
+    description: Сквозной поиск по сайту
+  - name: Notifications
+    description: Push/SMS-уведомления и настройки подписок
+  - name: Admin
+    description: Администрирование, метрики, запуски синхронизации
+  - name: Integrations1C
+    description: Обмен данными с 1С (товары, остатки, накладные, платежи)
+  - name: Webhooks
+    description: Входящие вебхуки внешних систем
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ------------------------------------------------------------------ AUTH
+  /auth/otp/request:
+    post:
+      operationId: postAuthOtpRequest
+      tags: [Auth]
+      summary: Запросить OTP-код для входа по номеру телефона
+      description: Отправляет SMS с одноразовым кодом. Повторный запрос на тот же номер — не чаще 1 раза в 60 секунд.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpRequest'
+      responses:
+        '202':
+          description: Код отправлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpRequestResult'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/otp/verify:
+    post:
+      operationId: postAuthOtpVerify
+      tags: [Auth]
+      summary: Подтвердить OTP-код и получить токены
+      description: |
+        Если пользователь с таким номером ещё не существует — он создаётся с ролью `buyer`.
+        Возвращает пару access/refresh токенов и признак необходимости заполнить профиль.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpVerify'
+      responses:
+        '200':
+          description: Успешный вход
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      operationId: postAuthRefresh
+      tags: [Auth]
+      summary: Обновить access-токен по refresh-токену
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Новая пара токенов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      operationId: postAuthLogout
+      tags: [Auth]
+      summary: Завершить сессию (отозвать refresh-токен)
+      responses:
+        '204':
+          description: Сессия завершена
+
+  # --------------------------------------------------------------- PROFILE
+  /me:
+    get:
+      operationId: getMe
+      tags: [Profile]
+      summary: Профиль текущего пользователя
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      operationId: patchMe
+      tags: [Profile]
+      summary: Обновить профиль
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPatch'
+      responses:
+        '200':
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+    delete:
+      operationId: deleteMe
+      tags: [Profile]
+      summary: Удалить аккаунт (152-ФЗ, мягкое удаление)
+      responses:
+        '204':
+          description: Запрос на удаление принят
+
+  /me/addresses:
+    get:
+      operationId: getMeAddresses
+      tags: [Profile]
+      summary: Список адресов доставки
+      responses:
+        '200':
+          description: Адреса
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Address'
+    post:
+      operationId: postMeAddresses
+      tags: [Profile]
+      summary: Добавить адрес доставки
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddressInput'
+      responses:
+        '201':
+          description: Адрес создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+
+  /me/addresses/{addressId}:
+    parameters:
+      - $ref: '#/components/parameters/AddressId'
+    patch:
+      operationId: patchMeAddressesByAddressId
+      tags: [Profile]
+      summary: Изменить адрес
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddressInput'
+      responses:
+        '200':
+          description: Адрес обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+    delete:
+      operationId: deleteMeAddressesByAddressId
+      tags: [Profile]
+      summary: Удалить адрес
+      responses:
+        '204':
+          description: Адрес удалён
+
+  /me/favorites:
+    get:
+      operationId: getMeFavorites
+      tags: [Profile]
+      summary: Избранные товары
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Страница избранного
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProductCard'
+                  total:
+                    type: integer
+                    example: 12
+
+  /me/favorites/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    put:
+      operationId: putMeFavoritesByProductId
+      tags: [Profile]
+      summary: Добавить товар в избранное
+      responses:
+        '204':
+          description: Добавлено (идемпотентно)
+    delete:
+      operationId: deleteMeFavoritesByProductId
+      tags: [Profile]
+      summary: Убрать товар из избранного
+      responses:
+        '204':
+          description: Удалено
+
+  # --------------------------------------------------------------- CATALOG
+  /categories:
+    get:
+      operationId: getCategories
+      tags: [Catalog]
+      summary: Дерево категорий
+      security: []
+      parameters:
+        - name: parentId
+          in: query
+          required: false
+          description: Вернуть только дочерние категории указанной
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Категории
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+
+  /products:
+    get:
+      operationId: getProducts
+      tags: [Catalog]
+      summary: Каталог товаров с фильтрами и поиском
+      description: |
+        Остатки отдаются по складам. Если указан `storeId`, в `stock` вернётся остаток
+        конкретного магазина, иначе — суммарный и разбивка по магазинам.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Полнотекстовый поиск по названию и описанию
+          schema:
+            type: string
+            example: корм для кошек
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: animalType
+          in: query
+          schema:
+            type: string
+            enum: [cat, dog, bird, rodent, fish, reptile, other]
+        - name: tag
+          in: query
+          description: Тег товара (например, `food`, `leash`, `vitamins`)
+          schema:
+            type: string
+        - name: storeId
+          in: query
+          description: Фильтр по наличию в конкретном магазине
+          schema:
+            type: string
+            format: uuid
+        - name: inStock
+          in: query
+          schema:
+            type: boolean
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [popular, price_asc, price_desc, new, rating]
+            default: popular
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Страница каталога
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductPage'
+
+  /products/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      operationId: getProductsByProductId
+      tags: [Catalog]
+      summary: Карточка товара
+      security: []
+      responses:
+        '200':
+          description: Товар
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /products/{productId}/availability:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      operationId: getProductsByProductIdAvailability
+      tags: [Catalog]
+      summary: Остатки товара по магазинам
+      security: []
+      parameters:
+        - name: city
+          in: query
+          description: Ограничить городом (для самовывоза)
+          schema:
+            type: string
+            example: Южно-Сахалинск
+      responses:
+        '200':
+          description: Остатки
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StoreStock'
+
+  # ---------------------------------------------------------------- STORES
+  /stores:
+    get:
+      operationId: getStores
+      tags: [Stores]
+      summary: Магазины сети (для карты и самовывоза)
+      security: []
+      parameters:
+        - name: city
+          in: query
+          schema:
+            type: string
+        - name: hasPickup
+          in: query
+          description: Только точки с самовывозом
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Список магазинов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Store'
+
+  /stores/{storeId}:
+    parameters:
+      - $ref: '#/components/parameters/StoreId'
+    get:
+      operationId: getStoresByStoreId
+      tags: [Stores]
+      summary: Карточка магазина
+      security: []
+      responses:
+        '200':
+          description: Магазин
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Store'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ------------------------------------------------------------------ CART
+  /cart:
+    get:
+      operationId: getCart
+      tags: [Cart]
+      summary: Текущая корзина
+      responses:
+        '200':
+          description: Корзина
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+    delete:
+      operationId: deleteCart
+      tags: [Cart]
+      summary: Очистить корзину
+      responses:
+        '204':
+          description: Корзина очищена
+
+  /cart/items:
+    post:
+      operationId: postCartItems
+      tags: [Cart]
+      summary: Добавить товар в корзину
+      description: Если товар уже в корзине — количество увеличивается.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, quantity]
+              properties:
+                productId:
+                  type: string
+                  format: uuid
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 99
+                  example: 2
+      responses:
+        '200':
+          description: Обновлённая корзина
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /cart/items/{itemId}:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: patchCartItemsByItemId
+      tags: [Cart]
+      summary: Изменить количество позиции
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 99
+      responses:
+        '200':
+          description: Обновлённая корзина
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+    delete:
+      operationId: deleteCartItemsByItemId
+      tags: [Cart]
+      summary: Удалить позицию из корзины
+      responses:
+        '204':
+          description: Позиция удалена
+
+  # ---------------------------------------------------------------- ORDERS
+  /orders:
+    get:
+      operationId: getOrders
+      tags: [Orders]
+      summary: Заказы пользователя
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Страница заказов
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+                  total:
+                    type: integer
+    post:
+      operationId: postOrders
+      tags: [Orders]
+      summary: Оформить заказ и получить ссылку на оплату
+      description: |
+        Создаёт заказ, резервирует остатки в 1С и инициализирует платёжную сессию.
+        Требует заголовок `Idempotency-Key` — повтор с тем же ключом вернёт тот же заказ.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+      responses:
+        '201':
+          description: Заказ создан, остатки зарезервированы, платёж инициализирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderCreated'
+        '409':
+          description: Не удалось зарезервировать остатки (нет в наличии)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: OUT_OF_STOCK
+                message: Недостаточно товара на складе
+                details:
+                  - productId: 6a0f1f9e-2e44-4a1b-9f0b-1f0e0f0e0f0e
+                    requested: 3
+                    available: 1
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /orders/{orderId}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: getOrdersByOrderId
+      tags: [Orders]
+      summary: Детали заказа
+      responses:
+        '200':
+          description: Заказ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /orders/{orderId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      operationId: postOrdersByOrderIdCancel
+      tags: [Orders]
+      summary: Отменить заказ
+      description: |
+        Возможна до передачи заказа в доставку. Для оплаченного заказа инициируется возврат
+        средств, резерв в 1С снимается.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Заказ отменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /orders/{orderId}/tracking:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: getOrdersByOrderIdTracking
+      tags: [Delivery]
+      summary: Трекинг доставки
+      responses:
+        '200':
+          description: Статус доставки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrackingInfo'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /orders/{orderId}/receipt:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: getOrdersByOrderIdReceipt
+      tags: [Payments]
+      summary: Электронный чек по заказу
+      responses:
+        '200':
+          description: Ссылка на чек
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  receiptUrl:
+                    type: string
+                    format: uri
+                  amount:
+                    type: number
+                    example: 3450.00
+
+  # -------------------------------------------------------------- PAYMENTS
+  /payments/{paymentId}:
+    parameters:
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getPaymentsByPaymentId
+      tags: [Payments]
+      summary: Статус платежа
+      responses:
+        '200':
+          description: Платёж
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # -------------------------------------------------------------- DELIVERY
+  /delivery/quote:
+    post:
+      operationId: postDeliveryQuote
+      tags: [Delivery]
+      summary: Рассчитать варианты получения заказа
+      description: Самовывоз из магазина или курьерская доставка с выбором интервала.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryQuoteRequest'
+      responses:
+        '200':
+          description: Доступные варианты
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeliveryOption'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # --------------------------------------------------------------- LOYALTY
+  /loyalty/account:
+    get:
+      operationId: getLoyaltyAccount
+      tags: [Loyalty]
+      summary: Бонусный счёт и уровень лояльности
+      responses:
+        '200':
+          description: Счёт
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoyaltyAccount'
+
+  /loyalty/transactions:
+    get:
+      operationId: getLoyaltyTransactions
+      tags: [Loyalty]
+      summary: История бонусных операций
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Операции
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LoyaltyTransaction'
+                  total:
+                    type: integer
+
+  /loyalty/preview:
+    post:
+      operationId: postLoyaltyPreview
+      tags: [Loyalty]
+      summary: Рассчитать списание бонусов для заказа
+      description: Проверяет допустимый процент списания от суммы заказа и возвращает итоговую сумму.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderTotal, pointsToUse]
+              properties:
+                orderTotal:
+                  type: number
+                  example: 3450.00
+                pointsToUse:
+                  type: integer
+                  example: 500
+      responses:
+        '200':
+          description: Расчёт
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pointsApplied:
+                    type: integer
+                    example: 500
+                  discountAmount:
+                    type: number
+                    example: 500.00
+                  payableAmount:
+                    type: number
+                    example: 2950.00
+                  maxAllowedPoints:
+                    type: integer
+                    example: 1035
+
+  # --------------------------------------------------- RECOMMENDATIONS
+  /recommendations:
+    get:
+      operationId: getRecommendations
+      tags: [Recommendations]
+      summary: Персональные рекомендации товаров
+      description: |
+        Формируются на основе действий пользователя (просмотры, лайки, покупки).
+        Для гостя возвращается популярная выдача.
+      security: []
+      parameters:
+        - name: productId
+          in: query
+          description: Похожие товары для карточки (если не задан — персональная выдача)
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 12
+      responses:
+        '200':
+          description: Рекомендации
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProductCard'
+
+  /events:
+    post:
+      operationId: postEvents
+      tags: [Recommendations]
+      summary: Отправить событие поведения пользователя
+      description: |
+        Используется для обучения рекомендательной системы и аналитики.
+        События `view`, `favorite`, `add_to_cart`, `purchase`, `search`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserEvent'
+      responses:
+        '202':
+          description: Событие принято
+
+  # -------------------------------------------------------------- SHELTERS
+  /shelters:
+    get:
+      operationId: getShelters
+      tags: [Shelters]
+      summary: Проверенные приюты
+      security: []
+      parameters:
+        - name: city
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Приюты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Shelter'
+                  total:
+                    type: integer
+
+  /shelters/{shelterId}:
+    parameters:
+      - $ref: '#/components/parameters/ShelterId'
+    get:
+      operationId: getSheltersByShelterId
+      tags: [Shelters]
+      summary: Карточка приюта
+      security: []
+      responses:
+        '200':
+          description: Приют
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shelter'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ------------------------------------------------------------- DONATIONS
+  /donations:
+    get:
+      operationId: getDonations
+      tags: [Donations]
+      summary: История моих пожертвований
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Пожертвования
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Donation'
+                  total:
+                    type: integer
+    post:
+      operationId: postDonations
+      tags: [Donations]
+      summary: Разовый донат в приют
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDonationRequest'
+      responses:
+        '201':
+          description: Пожертвование создано, требуется оплата
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRedirect'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /donations/subscriptions:
+    get:
+      operationId: getDonationsSubscriptions
+      tags: [Donations]
+      summary: Мои подписки на ежемесячные донаты
+      responses:
+        '200':
+          description: Подписки
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DonationSubscription'
+    post:
+      operationId: postDonationsSubscriptions
+      tags: [Donations]
+      summary: Оформить ежемесячную подписку на донат
+      description: |
+        Инициализирует рекуррентный платёж. После подтверждения карты платёжный шлюз
+        вернёт `paymentToken`, по которому планировщик будет списывать сумму раз в месяц.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDonationSubscriptionRequest'
+      responses:
+        '201':
+          description: Подписка создана, требуется привязка карты
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRedirect'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /donations/subscriptions/{subscriptionId}:
+    parameters:
+      - name: subscriptionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getDonationsSubscriptionsBySubscriptionId
+      tags: [Donations]
+      summary: Детали подписки
+      responses:
+        '200':
+          description: Подписка
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DonationSubscription'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: patchDonationsSubscriptionsBySubscriptionId
+      tags: [Donations]
+      summary: Изменить сумму или приостановить подписку
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                monthlyAmount:
+                  type: number
+                  minimum: 100
+                  example: 700.00
+                status:
+                  type: string
+                  enum: [active, paused]
+      responses:
+        '200':
+          description: Подписка обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DonationSubscription'
+    delete:
+      operationId: deleteDonationsSubscriptionsBySubscriptionId
+      tags: [Donations]
+      summary: Отменить подписку
+      responses:
+        '204':
+          description: Подписка отменена, токен автосписания отозван
+
+  # -------------------------------------------------------------- LISTINGS
+  /listings:
+    get:
+      operationId: getListings
+      tags: [Listings]
+      summary: Объявления о продаже животных
+      security: []
+      parameters:
+        - name: species
+          in: query
+          schema:
+            type: string
+            enum: [cat, dog]
+        - name: breed
+          in: query
+          schema:
+            type: string
+            example: Мейн-кун
+        - name: city
+          in: query
+          schema:
+            type: string
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [new, price_asc, price_desc, promoted]
+            default: new
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Страница объявлений
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PetListing'
+                  total:
+                    type: integer
+    post:
+      operationId: postListings
+      tags: [Listings]
+      summary: Опубликовать объявление (заводчик)
+      description: Объявление уходит на модерацию и получает статус `pending_moderation`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PetListingInput'
+      responses:
+        '201':
+          description: Объявление создано и отправлено на модерацию
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetListing'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /listings/{listingId}:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    get:
+      operationId: getListingsByListingId
+      tags: [Listings]
+      summary: Карточка объявления
+      security: []
+      responses:
+        '200':
+          description: Объявление
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetListing'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: patchListingsByListingId
+      tags: [Listings]
+      summary: Изменить своё объявление
+      description: Изменённое объявление повторно проходит модерацию.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PetListingInput'
+      responses:
+        '200':
+          description: Объявление обновлено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetListing'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      operationId: deleteListingsByListingId
+      tags: [Listings]
+      summary: Снять объявление с публикации
+      responses:
+        '204':
+          description: Объявление снято
+
+  /listings/{listingId}/reserve:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      operationId: postListingsByListingIdReserve
+      tags: [Listings]
+      summary: Забронировать животное
+      description: Бронирование на 24 часа, после чего возвращается в продажу.
+      responses:
+        '200':
+          description: Животное забронировано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetListing'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /listings/{listingId}/promote:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      operationId: postListingsByListingIdPromote
+      tags: [Listings]
+      summary: Продвинуть объявление (платная услуга)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [package, days]
+              properties:
+                package:
+                  type: string
+                  enum: [highlight, top, premium]
+                days:
+                  type: integer
+                  minimum: 1
+                  maximum: 30
+                  example: 7
+      responses:
+        '201':
+          description: Создан платёж за продвижение
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRedirect'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /listings/{listingId}/report:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      operationId: postListingsByListingIdReport
+      tags: [Listings]
+      summary: Пожаловаться на объявление
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  enum: [fraud, animal_cruelty, wrong_data, spam, other]
+                comment:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '202':
+          description: Жалоба принята
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reportId:
+                    type: string
+                    format: uuid
+
+  # ------------------------------------------------------------ MODERATION
+  /moderation/listings:
+    get:
+      operationId: getModerationListings
+      tags: [Moderation]
+      summary: Очередь объявлений на модерацию
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_moderation, auto_rejected, needs_review, approved, rejected]
+            default: pending_moderation
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Очередь
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ModerationTask'
+                  total:
+                    type: integer
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /moderation/listings/{listingId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/ListingId'
+    post:
+      operationId: postModerationListingsByListingIdDecision
+      tags: [Moderation]
+      summary: Решение модератора по объявлению
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [approve, reject, request_changes]
+                reason:
+                  type: string
+                  maxLength: 1000
+                  description: Обязателен при reject / request_changes
+      responses:
+        '200':
+          description: Решение применено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationTask'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # -------------------------------------------------------------- PARTNERS
+  /partners:
+    get:
+      operationId: getPartners
+      tags: [Partners]
+      summary: Партнёры — ветклиники и исполнители услуг
+      security: []
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [vet_clinic, grooming, walking]
+        - name: city
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Партнёры
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Partner'
+                  total:
+                    type: integer
+
+  /partners/{partnerId}:
+    parameters:
+      - $ref: '#/components/parameters/PartnerId'
+    get:
+      operationId: getPartnersByPartnerId
+      tags: [Partners]
+      summary: Карточка партнёра
+      security: []
+      responses:
+        '200':
+          description: Партнёр
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Partner'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /partners/{partnerId}/services:
+    parameters:
+      - $ref: '#/components/parameters/PartnerId'
+    get:
+      operationId: getPartnersByPartnerIdServices
+      tags: [Partners]
+      summary: Прайс-лист услуг партнёра
+      security: []
+      responses:
+        '200':
+          description: Услуги
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PartnerService'
+
+  /partners/{partnerId}/slots:
+    parameters:
+      - $ref: '#/components/parameters/PartnerId'
+    get:
+      operationId: getPartnersByPartnerIdSlots
+      tags: [Partners]
+      summary: Свободные слоты записи
+      security: []
+      parameters:
+        - name: serviceId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: date
+          in: query
+          description: Дата в формате YYYY-MM-DD
+          required: true
+          schema:
+            type: string
+            format: date
+            example: '2027-03-15'
+      responses:
+        '200':
+          description: Слоты
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Slot'
+
+  # ---------------------------------------------------------- APPOINTMENTS
+  /appointments:
+    get:
+      operationId: getAppointments
+      tags: [Appointments]
+      summary: Мои записи
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [booked, completed, cancelled, no_show]
+      responses:
+        '200':
+          description: Записи
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Appointment'
+    post:
+      operationId: postAppointments
+      tags: [Appointments]
+      summary: Записаться в ветклинику или на услугу
+      description: |
+        Для партнёров типа `vet_clinic` запись синхронизируется с МИС клиники;
+        при недоступности МИС возвращается 503.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointmentRequest'
+      responses:
+        '201':
+          description: Запись создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '409':
+          description: Слот уже занят
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: SLOT_TAKEN
+                message: Выбранное время уже занято
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /appointments/{appointmentId}:
+    parameters:
+      - name: appointmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getAppointmentsByAppointmentId
+      tags: [Appointments]
+      summary: Детали записи
+      responses:
+        '200':
+          description: Запись
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteAppointmentsByAppointmentId
+      tags: [Appointments]
+      summary: Отменить запись
+      responses:
+        '204':
+          description: Запись отменена
+
+  # ---------------------------------------------------------------- SEARCH
+  /search:
+    get:
+      operationId: getSearch
+      tags: [Search]
+      summary: Сквозной поиск по товарам, объявлениям и партнёрам
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            example: корм
+        - name: types
+          in: query
+          description: Что искать (по умолчанию — всё)
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [product, listing, partner]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Результаты поиска
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  products:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProductCard'
+                  listings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PetListing'
+                  partners:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Partner'
+                  suggestions:
+                    type: array
+                    items:
+                      type: string
+
+  # --------------------------------------------------------- NOTIFICATIONS
+  /notifications:
+    get:
+      operationId: getNotifications
+      tags: [Notifications]
+      summary: История уведомлений
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Уведомления
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+                  total:
+                    type: integer
+                  unread:
+                    type: integer
+
+  /notifications/settings:
+    get:
+      operationId: getNotificationsSettings
+      tags: [Notifications]
+      summary: Настройки каналов уведомлений
+      responses:
+        '200':
+          description: Настройки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+    patch:
+      operationId: patchNotificationsSettings
+      tags: [Notifications]
+      summary: Изменить настройки каналов
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationSettings'
+      responses:
+        '200':
+          description: Обновлённые настройки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+
+  /notifications/read:
+    post:
+      operationId: postNotificationsRead
+      tags: [Notifications]
+      summary: Отметить уведомления прочитанными
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  description: Если не указано — отметить все
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '204':
+          description: Отмечено
+
+  # ----------------------------------------------------------------- ADMIN
+  /admin/metrics:
+    get:
+      operationId: getAdminMetrics
+      tags: [Admin]
+      summary: Сводные метрики для дашборда
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Метрики
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMetrics'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/sync-runs:
+    get:
+      operationId: getAdminSyncRuns
+      tags: [Admin]
+      summary: Журнал запусков синхронизации с 1С
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Запуски
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SyncRun'
+                  total:
+                    type: integer
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # --------------------------------------------------------- INTEGRATIONS1C
+  /integrations/1c/products:
+    post:
+      operationId: postIntegrations1cProducts
+      tags: [Integrations1C]
+      summary: Загрузить/обновить номенклатуру из 1С
+      description: Батчевый upsert товаров и категорий. Вызывается фоновым воркером каждые 15 минут.
+      security:
+        - serviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogSyncBatch'
+      responses:
+        '202':
+          description: Батч принят
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /integrations/1c/stock:
+    post:
+      operationId: postIntegrations1cStock
+      tags: [Integrations1C]
+      summary: Обновить остатки по 20 магазинам
+      security:
+        - serviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockSyncBatch'
+      responses:
+        '202':
+          description: Остатки приняты
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /integrations/1c/invoices:
+    post:
+      operationId: postIntegrations1cInvoices
+      tags: [Integrations1C]
+      summary: Передать накладную в 1С
+      security:
+        - serviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Invoice'
+      responses:
+        '201':
+          description: Накладная принята
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invoiceId:
+                    type: string
+                    format: uuid
+                  external1cNumber:
+                    type: string
+                    example: '1C-000451'
+
+  /integrations/1c/orders/{orderId}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: getIntegrations1cOrdersByOrderId
+      tags: [Integrations1C]
+      summary: Заказ для выгрузки в 1С
+      security:
+        - serviceKey: []
+      responses:
+        '200':
+          description: Данные заказа
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /integrations/1c/payments:
+    post:
+      operationId: postIntegrations1cPayments
+      tags: [Integrations1C]
+      summary: Передать в 1С сведения об оплате
+      security:
+        - serviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, amount, paidAt, paymentId]
+              properties:
+                orderId:
+                  type: string
+                  format: uuid
+                paymentId:
+                  type: string
+                  format: uuid
+                amount:
+                  type: number
+                  example: 3450.00
+                paidAt:
+                  type: string
+                  format: date-time
+      responses:
+        '202':
+          description: Платёж принят
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /integrations/1c/health:
+    get:
+      operationId: getIntegrations1cHealth
+      tags: [Integrations1C]
+      summary: Проверка связи с 1С
+      security:
+        - serviceKey: []
+      responses:
+        '200':
+          description: Статус обмена
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, degraded, down]
+                  lastSuccessfulSyncAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  pendingBatches:
+                    type: integer
+                    example: 0
+
+  # -------------------------------------------------------------- WEBHOOKS
+  /webhooks/payments/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [yookassa, cloudpayments]
+    post:
+      operationId: postWebhooksPaymentsByProvider
+      tags: [Webhooks]
+      summary: Вебхук платёжного шлюза
+      description: |
+        Обрабатывает события `payment.succeeded`, `payment.canceled`,
+        `recurring.succeeded`, `recurring.failed`. Проверяется подпись запроса.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhook'
+      responses:
+        '200':
+          description: Принято
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /webhooks/delivery/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [yandex, cdek, dgis]
+    post:
+      operationId: postWebhooksDeliveryByProvider
+      tags: [Webhooks]
+      summary: Вебхук курьерской службы
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, status]
+              properties:
+                orderId:
+                  type: string
+                  format: uuid
+                externalOrderId:
+                  type: string
+                status:
+                  type: string
+                  enum: [accepted, courier_assigned, in_transit, delivered, failed, returned]
+                occurredAt:
+                  type: string
+                  format: date-time
+                courier:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    phone:
+                      type: string
+                etaMinutes:
+                  type: integer
+      responses:
+        '200':
+          description: Принято
+
+  /webhooks/partner-mis/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mis-vet
+    post:
+      operationId: postWebhooksPartnerMisByProvider
+      tags: [Webhooks]
+      summary: Вебхук МИС ветклиники (изменение статуса приёма)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointmentId, status]
+              properties:
+                appointmentId:
+                  type: string
+                  format: uuid
+                externalAppointmentId:
+                  type: string
+                status:
+                  type: string
+                  enum: [confirmed, completed, cancelled, no_show]
+                occurredAt:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Принято
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access-токен, выданный после подтверждения OTP
+    serviceKey:
+      type: apiKey
+      in: header
+      name: X-Service-Key
+      description: Сервисный ключ для интеграционных вызовов (1С)
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: Номер страницы (с 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    StoreId:
+      name: storeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AddressId:
+      name: addressId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ShelterId:
+      name: shelterId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ListingId:
+      name: listingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PartnerId:
+      name: partnerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ запроса (UUID), гарантирует однократное создание
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: VALIDATION_ERROR
+            message: Тело запроса не прошло валидацию
+    Unauthorized:
+      description: Требуется авторизация или токен недействителен
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNAUTHORIZED
+            message: Токен недействителен или истёк
+    Forbidden:
+      description: Недостаточно прав
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: FORBIDDEN
+            message: Действие недоступно для текущей роли
+    NotFound:
+      description: Объект не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: NOT_FOUND
+            message: Объект не найден
+    Conflict:
+      description: Конфликт состояния
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: CONFLICT
+            message: Операция невозможна в текущем статусе
+    UnprocessableEntity:
+      description: Данные корректны синтаксически, но не проходят бизнес-валидацию
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: BUSINESS_RULE_FAILED
+            message: Сумма меньше минимально допустимой
+    TooManyRequests:
+      description: Превышен лимит запросов
+      headers:
+        Retry-After:
+          description: Через сколько секунд повторить
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: RATE_LIMITED
+            message: Слишком много запросов, попробуйте позже
+    ServiceUnavailable:
+      description: Внешняя система недоступна
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: PARTNER_UNAVAILABLE
+            message: МИС партнёра временно недоступна
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: OUT_OF_STOCK
+        message:
+          type: string
+          example: Недостаточно товара на складе
+        details:
+          type: array
+          description: Детализация ошибки (например, по позициям заказа)
+          items:
+            type: object
+            additionalProperties: true
+
+    OtpRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          pattern: '^\+7\d{10}$'
+          example: '+79991234567'
+
+    OtpRequestResult:
+      type: object
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        expiresInSeconds:
+          type: integer
+          example: 120
+        retryAfterSeconds:
+          type: integer
+          example: 60
+
+    OtpVerify:
+      type: object
+      required: [requestId, code]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          pattern: '^\d{4,6}$'
+          example: '1234'
+
+    AuthTokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          example: 900
+        user:
+          $ref: '#/components/schemas/User'
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+          example: '+79991234567'
+        fullName:
+          type: string
+          nullable: true
+        email:
+          type: string
+          format: email
+          nullable: true
+        role:
+          type: string
+          enum: [buyer, breeder, partner, moderator, admin]
+        bonusBalance:
+          type: integer
+          example: 1240
+        createdAt:
+          type: string
+          format: date-time
+
+    UserPatch:
+      type: object
+      properties:
+        fullName:
+          type: string
+          maxLength: 200
+        email:
+          type: string
+          format: email
+
+    Address:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          example: Дом
+        city:
+          type: string
+          example: Южно-Сахалинск
+        street:
+          type: string
+          example: ул. Ленина
+        house:
+          type: string
+          example: '120'
+        apartment:
+          type: string
+          nullable: true
+          example: '15'
+        entrance:
+          type: string
+          nullable: true
+        floor:
+          type: string
+          nullable: true
+        comment:
+          type: string
+          nullable: true
+        isDefault:
+          type: boolean
+
+    AddressInput:
+      type: object
+      required: [city, street, house]
+      properties:
+        title:
+          type: string
+          maxLength: 60
+        city:
+          type: string
+        street:
+          type: string
+        house:
+          type: string
+        apartment:
+          type: string
+        entrance:
+          type: string
+        floor:
+          type: string
+        comment:
+          type: string
+        isDefault:
+          type: boolean
+          default: false
+
+    Category:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        parentId:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          example: Корма
+        slug:
+          type: string
+          example: food
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+
+    ProductCard:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Корм сухой для стерилизованных кошек, 2 кг
+        brand:
+          type: string
+          example: Zoology
+        price:
+          type: number
+          example: 1850.00
+        oldPrice:
+          type: number
+          nullable: true
+          example: 2100.00
+        imageUrl:
+          type: string
+          format: uri
+          nullable: true
+        rating:
+          type: number
+          example: 4.7
+        reviewCount:
+          type: integer
+          example: 128
+        inStock:
+          type: boolean
+          example: true
+
+    Product:
+      allOf:
+        - $ref: '#/components/schemas/ProductCard'
+        - type: object
+          properties:
+            description:
+              type: string
+            categoryId:
+              type: string
+              format: uuid
+            animalType:
+              type: string
+              enum: [cat, dog, bird, rodent, fish, reptile, other]
+            tags:
+              type: array
+              items:
+                type: string
+            images:
+              type: array
+              items:
+                type: string
+                format: uri
+            attributes:
+              type: object
+              additionalProperties: true
+              example:
+                weightKg: 2
+                ageGroup: adult
+            external1cId:
+              type: string
+              description: Артикул в 1С
+              example: '1C-000123'
+            stock:
+              $ref: '#/components/schemas/StockSummary'
+
+    ProductPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductCard'
+        total:
+          type: integer
+          example: 154
+        page:
+          type: integer
+          example: 1
+        pageSize:
+          type: integer
+          example: 20
+        facets:
+          type: object
+          additionalProperties: true
+          description: Агрегации для фильтров (категории, теги, цены)
+
+    StockSummary:
+      type: object
+      properties:
+        total:
+          type: integer
+          example: 42
+        byStore:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreStock'
+
+    StoreStock:
+      type: object
+      properties:
+        storeId:
+          type: string
+          format: uuid
+        storeName:
+          type: string
+          example: Зоология на Ленина
+        city:
+          type: string
+          example: Южно-Сахалинск
+        quantity:
+          type: integer
+          example: 7
+        pickupAvailable:
+          type: boolean
+          example: true
+
+    Store:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Зоология на Ленина
+        city:
+          type: string
+          example: Южно-Сахалинск
+        address:
+          type: string
+          example: ул. Ленина, 120
+        phone:
+          type: string
+          example: '+74262000000'
+        latitude:
+          type: number
+          example: 46.9591
+        longitude:
+          type: number
+          example: 142.7380
+        workingHours:
+          type: string
+          example: '10:00–21:00'
+        pickupAvailable:
+          type: boolean
+        external1cId:
+          type: string
+          example: 'STORE-04'
+
+    Cart:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+        subtotal:
+          type: number
+          example: 3690.00
+        discount:
+          type: number
+          example: 0
+        bonusAvailable:
+          type: integer
+          example: 1240
+        total:
+          type: number
+          example: 3690.00
+        updatedAt:
+          type: string
+          format: date-time
+
+    CartItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        product:
+          $ref: '#/components/schemas/ProductCard'
+        quantity:
+          type: integer
+          example: 2
+        unitPrice:
+          type: number
+          example: 1850.00
+        lineTotal:
+          type: number
+          example: 3700.00
+        availableQuantity:
+          type: integer
+          example: 5
+
+    OrderStatus:
+      type: string
+      enum: [created, awaiting_payment, paid, assembling, ready_for_pickup, delivering, completed, cancelled, refunded]
+
+    CreateOrderRequest:
+      type: object
+      required: [deliveryType, items]
+      properties:
+        deliveryType:
+          type: string
+          enum: [pickup, courier]
+        storeId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Обязателен при deliveryType = pickup
+        addressId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Обязателен при deliveryType = courier
+        deliverySlot:
+          type: string
+          nullable: true
+          description: Идентификатор интервала доставки из /delivery/quote
+          example: '2026-12-16T14:00/16:00'
+        bonusPoints:
+          type: integer
+          minimum: 0
+          default: 0
+        comment:
+          type: string
+          maxLength: 1000
+        contactPhone:
+          type: string
+          example: '+79991234567'
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [productId, quantity]
+            properties:
+              productId:
+                type: string
+                format: uuid
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 99
+
+    OrderCreated:
+      type: object
+      properties:
+        order:
+          $ref: '#/components/schemas/Order'
+        paymentUrl:
+          type: string
+          format: uri
+          example: https://pay.yookassa.ru/checkout/8f2c
+        reservationExpiresAt:
+          type: string
+          format: date-time
+          description: До этого момента остатки удерживаются в 1С
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          example: ZM-2026-000417
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        deliveryType:
+          type: string
+          enum: [pickup, courier]
+        store:
+          $ref: '#/components/schemas/Store'
+        deliveryAddress:
+          $ref: '#/components/schemas/Address'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        subtotal:
+          type: number
+          example: 3690.00
+        bonusPointsUsed:
+          type: integer
+          example: 0
+        deliveryPrice:
+          type: number
+          example: 0
+        total:
+          type: number
+          example: 3690.00
+        payment:
+          $ref: '#/components/schemas/Payment'
+        tracking:
+          $ref: '#/components/schemas/TrackingInfo'
+        createdAt:
+          type: string
+          format: date-time
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    OrderItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        productId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Корм сухой для стерилизованных кошек, 2 кг
+        quantity:
+          type: integer
+          example: 2
+        unitPrice:
+          type: number
+          example: 1845.00
+        lineTotal:
+          type: number
+          example: 3690.00
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          enum: [yookassa, cloudpayments]
+        status:
+          type: string
+          enum: [pending, paid, canceled, refunded, failed]
+        amount:
+          type: number
+          example: 3690.00
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+        refundedAmount:
+          type: number
+          example: 0
+
+    PaymentRedirect:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          example: pending
+        paymentUrl:
+          type: string
+          format: uri
+          example: https://pay.yookassa.ru/checkout/8f2c
+
+    PaymentWebhook:
+      type: object
+      required: [event, object]
+      properties:
+        event:
+          type: string
+          enum: [payment.succeeded, payment.canceled, recurring.succeeded, recurring.failed]
+        object:
+          type: object
+          required: [id, status, amount]
+          properties:
+            id:
+              type: string
+              description: ID платежа в платёжном шлюзе
+            paymentId:
+              type: string
+              format: uuid
+              description: ID платежа в Zoo Market (в metadata)
+            status:
+              type: string
+              enum: [succeeded, canceled, failed]
+            amount:
+              type: number
+              example: 3690.00
+            paymentToken:
+              type: string
+              description: Токен для рекуррентных списаний
+            metadata:
+              type: object
+              additionalProperties: true
+
+    DeliveryQuoteRequest:
+      type: object
+      required: [city, items]
+      properties:
+        city:
+          type: string
+          example: Южно-Сахалинск
+        addressId:
+          type: string
+          format: uuid
+          nullable: true
+        items:
+          type: array
+          items:
+            type: object
+            required: [productId, quantity]
+            properties:
+              productId:
+                type: string
+                format: uuid
+              quantity:
+                type: integer
+                minimum: 1
+
+    DeliveryOption:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [pickup, courier]
+        storeId:
+          type: string
+          format: uuid
+          nullable: true
+        price:
+          type: number
+          example: 0
+        estimatedMinutes:
+          type: integer
+          example: 90
+        slots:
+          type: array
+          items:
+            type: string
+          example: ['2026-12-16T14:00/16:00', '2026-12-16T18:00/20:00']
+
+    TrackingInfo:
+      type: object
+      nullable: true
+      properties:
+        status:
+          type: string
+          enum: [pending, accepted, courier_assigned, in_transit, delivered, failed, returned]
+        courierName:
+          type: string
+          nullable: true
+        courierPhone:
+          type: string
+          nullable: true
+        etaMinutes:
+          type: integer
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+
+    LoyaltyAccount:
+      type: object
+      properties:
+        balance:
+          type: integer
+          example: 1240
+        level:
+          type: string
+          enum: [basic, silver, gold, platinum]
+        cashbackPercent:
+          type: number
+          example: 5
+        nextLevelThreshold:
+          type: integer
+          nullable: true
+          example: 5000
+
+    LoyaltyTransaction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [accrual, redemption, expiration, adjustment]
+        points:
+          type: integer
+          example: 120
+        reason:
+          type: string
+          example: Покупка заказа ZM-2026-000417
+        orderId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    UserEvent:
+      type: object
+      required: [type, entityType, entityId]
+      properties:
+        type:
+          type: string
+          enum: [view, favorite, add_to_cart, purchase, search]
+        entityType:
+          type: string
+          enum: [product, listing, partner]
+        entityId:
+          type: string
+        sessionId:
+          type: string
+          description: Анонимный идентификатор сессии для гостя
+        occurredAt:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+
+    Shelter:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Приют «Добрые лапы»
+        city:
+          type: string
+          example: Хабаровск
+        description:
+          type: string
+        logoUrl:
+          type: string
+          format: uri
+          nullable: true
+        monthlySupporters:
+          type: integer
+          example: 214
+        collectedThisMonth:
+          type: number
+          example: 107000.00
+        isVerified:
+          type: boolean
+          example: true
+
+    CreateDonationRequest:
+      type: object
+      required: [shelterId, amount]
+      properties:
+        shelterId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          minimum: 100
+          example: 500.00
+        comment:
+          type: string
+          maxLength: 300
+
+    Donation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        shelterId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          example: 500.00
+        status:
+          type: string
+          enum: [pending, paid, failed, refunded]
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateDonationSubscriptionRequest:
+      type: object
+      required: [shelterId, monthlyAmount]
+      properties:
+        shelterId:
+          type: string
+          format: uuid
+        monthlyAmount:
+          type: number
+          minimum: 100
+          example: 500.00
+        billingDay:
+          type: integer
+          minimum: 1
+          maximum: 28
+          default: 1
+          description: День месяца для автосписания
+        consentAccepted:
+          type: boolean
+          example: true
+
+    DonationSubscription:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        shelter:
+          $ref: '#/components/schemas/Shelter'
+        monthlyAmount:
+          type: number
+          example: 500.00
+        status:
+          type: string
+          enum: [pending, active, paused, cancelled]
+        nextBillingDate:
+          type: string
+          format: date
+          nullable: true
+          example: '2027-01-01'
+        lastPaymentAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    PetListingInput:
+      type: object
+      required: [species, breed, price, description, city, photos]
+      properties:
+        species:
+          type: string
+          enum: [cat, dog]
+        breed:
+          type: string
+          example: Мейн-кун
+        price:
+          type: number
+          minimum: 0
+          example: 35000.00
+        description:
+          type: string
+          maxLength: 5000
+        city:
+          type: string
+          example: Владивосток
+        birthDate:
+          type: string
+          format: date
+          nullable: true
+        sex:
+          type: string
+          enum: [male, female]
+        documents:
+          type: object
+          properties:
+            hasPedigree:
+              type: boolean
+            hasVetPassport:
+              type: boolean
+            vaccinated:
+              type: boolean
+        photos:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+        contactPhone:
+          type: string
+          example: '+79991234567'
+
+    PetListing:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [draft, pending_moderation, auto_rejected, needs_review, active, reserved, sold, rejected, archived]
+        species:
+          type: string
+          enum: [cat, dog]
+        breed:
+          type: string
+          example: Мейн-кун
+        price:
+          type: number
+          example: 35000.00
+        description:
+          type: string
+        city:
+          type: string
+        birthDate:
+          type: string
+          format: date
+          nullable: true
+        sex:
+          type: string
+          enum: [male, female]
+        photos:
+          type: array
+          items:
+            type: string
+            format: uri
+        documents:
+          type: object
+          properties:
+            hasPedigree:
+              type: boolean
+            hasVetPassport:
+              type: boolean
+            vaccinated:
+              type: boolean
+        breeder:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            displayName:
+              type: string
+              example: Питомник «Северный кот»
+            rating:
+              type: number
+              example: 4.9
+            isVerified:
+              type: boolean
+        isPromoted:
+          type: boolean
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    ModerationTask:
+      type: object
+      properties:
+        listingId:
+          type: string
+          format: uuid
+        listing:
+          $ref: '#/components/schemas/PetListing'
+        status:
+          type: string
+          enum: [pending_moderation, auto_rejected, needs_review, approved, rejected]
+        checks:
+          type: array
+          description: Результаты автоматических проверок
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+                example: photo_neural_check
+              result:
+                type: string
+                enum: [passed, failed, warning]
+              details:
+                type: string
+        assignedTo:
+          type: string
+          format: uuid
+          nullable: true
+        slaDeadline:
+          type: string
+          format: date-time
+          example: '2026-12-15T12:00:00+11:00'
+
+    Partner:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Ветклиника «Айболит»
+        type:
+          type: string
+          enum: [vet_clinic, grooming, walking]
+        city:
+          type: string
+        address:
+          type: string
+        phone:
+          type: string
+        rating:
+          type: number
+          example: 4.8
+        reviewCount:
+          type: integer
+          example: 96
+        latitude:
+          type: number
+          example: 43.1155
+        longitude:
+          type: number
+          example: 131.8855
+        isVerified:
+          type: boolean
+        onlineBooking:
+          type: boolean
+
+    PartnerService:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Комплексный груминг собаки
+        durationMinutes:
+          type: integer
+          example: 120
+        price:
+          type: number
+          example: 2800.00
+        description:
+          type: string
+
+    Slot:
+      type: object
+      properties:
+        startAt:
+          type: string
+          format: date-time
+          example: '2027-03-15T14:00:00+11:00'
+        endAt:
+          type: string
+          format: date-time
+          example: '2027-03-15T14:30:00+11:00'
+        available:
+          type: boolean
+        partnerServiceId:
+          type: string
+          format: uuid
+
+    CreateAppointmentRequest:
+      type: object
+      required: [partnerId, serviceId, startAt, petName, contactPhone]
+      properties:
+        partnerId:
+          type: string
+          format: uuid
+        serviceId:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+          example: '2027-03-15T14:00:00+11:00'
+        petName:
+          type: string
+          example: Мурзик
+        contactPhone:
+          type: string
+          example: '+79991234567'
+        comment:
+          type: string
+          maxLength: 500
+
+    Appointment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        partner:
+          $ref: '#/components/schemas/Partner'
+        service:
+          $ref: '#/components/schemas/PartnerService'
+        startAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [booked, confirmed, completed, cancelled, no_show]
+        petName:
+          type: string
+        price:
+          type: number
+        paymentStatus:
+          type: string
+          enum: [not_required, pending, paid]
+        externalAppointmentId:
+          type: string
+          nullable: true
+          description: ID записи в МИС партнёра
+
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [order_status, payment, donation, appointment, listing_moderation, promo, loyalty]
+        title:
+          type: string
+        body:
+          type: string
+        isRead:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+
+    NotificationSettings:
+      type: object
+      properties:
+        push:
+          type: boolean
+          example: true
+        sms:
+          type: boolean
+          example: true
+        email:
+          type: boolean
+          example: true
+        promo:
+          type: boolean
+          example: false
+        orderStatus:
+          type: boolean
+          example: true
+        donations:
+          type: boolean
+          example: true
+
+    AdminMetrics:
+      type: object
+      properties:
+        orders:
+          type: integer
+          example: 312
+        revenue:
+          type: number
+          example: 1584300.00
+        averageCheck:
+          type: number
+          example: 5077.00
+        newUsers:
+          type: integer
+          example: 184
+        activeListings:
+          type: integer
+          example: 57
+        moderationQueue:
+          type: integer
+          example: 9
+        appointments:
+          type: integer
+          example: 121
+        donationSubscriptions:
+          type: integer
+          example: 430
+
+    SyncRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [products, stock, invoices, payments]
+        status:
+          type: string
+          enum: [running, success, failed, partial]
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        processed:
+          type: integer
+          example: 1520
+        errors:
+          type: integer
+          example: 3
+
+    CatalogSyncBatch:
+      type: object
+      required: [batchId, items]
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            type: object
+            required: [external1cId, name, price, categoryExternalId]
+            properties:
+              external1cId:
+                type: string
+                example: '1C-000123'
+              name:
+                type: string
+                example: Корм сухой для кошек, 2 кг
+              description:
+                type: string
+              price:
+                type: number
+                example: 1850.00
+              categoryExternalId:
+                type: string
+                example: 'CAT-FOOD'
+              animalType:
+                type: string
+                enum: [cat, dog, bird, rodent, fish, reptile, other]
+              barcode:
+                type: string
+              isActive:
+                type: boolean
+
+    StockSyncBatch:
+      type: object
+      required: [batchId, items]
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        capturedAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            type: object
+            required: [external1cId, storeExternalId, quantity]
+            properties:
+              external1cId:
+                type: string
+                example: '1C-000123'
+              storeExternalId:
+                type: string
+                example: 'STORE-04'
+              quantity:
+                type: integer
+                minimum: 0
+                example: 17
+              price:
+                type: number
+                nullable: true
+                example: 1850.00
+
+    SyncResult:
+      type: object
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        accepted:
+          type: integer
+          example: 120
+        skipped:
+          type: integer
+          example: 2
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              external1cId:
+                type: string
+              message:
+                type: string
+
+    Invoice:
+      type: object
+      required: [orderId, storeId, items]
+      description: Накладная, выгружаемая в 1С после сборки заказа
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        storeId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            type: object
+            required: [external1cId, quantity]
+            properties:
+              external1cId:
+                type: string
+                example: '1C-000123'
+              quantity:
+                type: integer
+                example: 2

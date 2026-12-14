@@ -1,0 +1,484 @@
+// Zoo Market — модель данных (DBML)
+// Источник истины для ERD-диаграммы в README.md
+// Открыть/отредактировать: https://dbdiagram.io
+// СУБД: PostgreSQL 16
+
+Project zoo_market {
+  database_type: 'PostgreSQL'
+  Note: 'Интернет-магазин зоотоваров Zoo Market (сеть «Зоология»)'
+}
+
+// ---------------------------------------------------------------- СПРАВОЧНИКИ
+
+Enum user_role {
+  buyer
+  breeder
+  partner
+  moderator
+  admin
+}
+
+Enum delivery_type {
+  pickup
+  courier
+}
+
+Enum order_status {
+  created
+  awaiting_payment
+  paid
+  assembling
+  ready_for_pickup
+  delivering
+  completed
+  cancelled
+  refunded
+}
+
+Enum payment_status {
+  pending
+  paid
+  canceled
+  failed
+  refunded
+}
+
+Enum listing_status {
+  draft
+  pending_moderation
+  auto_rejected
+  needs_review
+  active
+  reserved
+  sold
+  rejected
+  archived
+}
+
+Enum animal_species {
+  cat
+  dog
+}
+
+Enum moderation_decision {
+  approve
+  reject
+  request_changes
+}
+
+Enum partner_type {
+  vet_clinic
+  grooming
+  walking
+}
+
+Enum appointment_status {
+  booked
+  confirmed
+  completed
+  cancelled
+  no_show
+}
+
+// ---------------------------------------------------------------- КЛИЕНТЫ
+
+Table users {
+  id uuid [pk]
+  phone varchar(16) [not null, unique, note: 'Логин, идентификация по номеру телефона']
+  full_name varchar(200)
+  email varchar(255) [unique]
+  role user_role [not null, default: 'buyer']
+  is_blocked boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz [note: 'Мягкое удаление по 152-ФЗ']
+}
+
+Table user_addresses {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  title varchar(60)
+  city varchar(120) [not null]
+  street varchar(200) [not null]
+  house varchar(20) [not null]
+  apartment varchar(20)
+  entrance varchar(10)
+  floor varchar(10)
+  comment varchar(500)
+  is_default boolean [not null, default: false]
+}
+
+Table breeder_profiles {
+  id uuid [pk]
+  user_id uuid [not null, unique, ref: > users.id]
+  display_name varchar(200) [not null, note: 'Название питомника']
+  description text
+  city varchar(120)
+  is_verified boolean [not null, default: false]
+  rating numeric(2,1) [not null, default: 0]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table user_events {
+  id bigint [pk, increment]
+  user_id uuid [ref: > users.id, note: 'NULL для гостя']
+  session_id varchar(64) [note: 'Анонимная сессия']
+  event_type varchar(20) [not null, note: 'view / favorite / add_to_cart / purchase / search']
+  entity_type varchar(20) [not null, note: 'product / listing / partner']
+  entity_id uuid [not null]
+  payload jsonb
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, event_type, created_at)
+    (entity_type, entity_id)
+  }
+}
+
+// ---------------------------------------------------------------- КАТАЛОГ
+
+Table stores {
+  id uuid [pk]
+  name varchar(150) [not null]
+  city varchar(120) [not null]
+  address varchar(300) [not null]
+  phone varchar(20)
+  latitude numeric(9,6) [not null]
+  longitude numeric(9,6) [not null]
+  working_hours varchar(60)
+  pickup_available boolean [not null, default: true]
+  external_1c_id varchar(64) [not null, unique, note: 'Код склада в 1С']
+}
+
+Table categories {
+  id uuid [pk]
+  parent_id uuid [ref: > categories.id]
+  name varchar(150) [not null]
+  slug varchar(150) [not null, unique]
+  sort_order integer [not null, default: 0]
+}
+
+Table products {
+  id uuid [pk]
+  category_id uuid [not null, ref: > categories.id]
+  external_1c_id varchar(64) [not null, unique, note: 'Артикул в 1С']
+  name varchar(300) [not null]
+  description text
+  brand varchar(150)
+  animal_type varchar(20) [note: 'cat / dog / bird / rodent / fish / reptile / other']
+  tags text[] [note: 'Теги: food, leash, vitamins, ...']
+  price numeric(10,2) [not null]
+  old_price numeric(10,2)
+  photos jsonb [note: 'Массив URL']
+  attributes jsonb [note: 'Вес, возрастная группа и др.']
+  rating numeric(2,1) [not null, default: 0]
+  review_count integer [not null, default: 0]
+  is_active boolean [not null, default: true]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (category_id)
+    (animal_type)
+  }
+}
+
+Table store_stock {
+  product_id uuid [not null, ref: > products.id]
+  store_id uuid [not null, ref: > stores.id]
+  quantity integer [not null, default: 0]
+  reserved_quantity integer [not null, default: 0, note: 'Резерв под оформленные заказы']
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (product_id, store_id) [pk]
+  }
+}
+
+Table favorites {
+  user_id uuid [not null, ref: > users.id]
+  product_id uuid [not null, ref: > products.id]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, product_id) [pk]
+  }
+}
+
+// ---------------------------------------------------------------- КОРЗИНА И ЗАКАЗЫ
+
+Table carts {
+  id uuid [pk]
+  user_id uuid [not null, unique, ref: > users.id, note: 'Одна активная корзина на клиента']
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table cart_items {
+  id uuid [pk]
+  cart_id uuid [not null, ref: > carts.id]
+  product_id uuid [not null, ref: > products.id]
+  quantity integer [not null, default: 1]
+
+  indexes {
+    (cart_id, product_id) [unique]
+  }
+}
+
+Table orders {
+  id uuid [pk]
+  number varchar(20) [not null, unique, note: 'Номер для клиента: ZM-2026-000417']
+  user_id uuid [not null, ref: > users.id]
+  store_id uuid [ref: > stores.id, note: 'Точка самовывоза / отгрузки']
+  address_id uuid [ref: > user_addresses.id, note: 'Адрес курьерской доставки']
+  status order_status [not null, default: 'created']
+  delivery_type delivery_type [not null]
+  delivery_slot varchar(40)
+  subtotal numeric(10,2) [not null]
+  bonus_points_used integer [not null, default: 0]
+  delivery_price numeric(10,2) [not null, default: 0]
+  total numeric(10,2) [not null]
+  contact_phone varchar(16) [not null]
+  comment varchar(1000)
+  reservation_expires_at timestamptz [note: 'Пока не истекло — остатки держим в 1С']
+  created_at timestamptz [not null, default: `now()`]
+  paid_at timestamptz
+
+  indexes {
+    (user_id, created_at)
+    (status)
+  }
+}
+
+Table order_items {
+  id uuid [pk]
+  order_id uuid [not null, ref: > orders.id]
+  product_id uuid [not null, ref: > products.id]
+  product_name varchar(300) [not null, note: 'Снимок названия на момент заказа']
+  quantity integer [not null]
+  unit_price numeric(10,2) [not null]
+  line_total numeric(10,2) [not null]
+}
+
+Table payments {
+  id uuid [pk]
+  order_id uuid [ref: > orders.id, note: 'NULL для донатов и продвижения объявлений']
+  donation_id uuid [note: 'Связь с donations.id, если платёж по донату']
+  subscription_id uuid [note: 'Связь с donation_subscriptions.id для рекуррентов']
+  provider varchar(30) [not null, note: 'yookassa / cloudpayments']
+  external_id varchar(120) [not null, unique, note: 'ID в платёжном шлюзе']
+  amount numeric(10,2) [not null]
+  status payment_status [not null, default: 'pending']
+  payment_token varchar(120) [note: 'Токен автосписания для рекуррентов']
+  refunded_amount numeric(10,2) [not null, default: 0]
+  created_at timestamptz [not null, default: `now()`]
+  paid_at timestamptz
+}
+
+Table shipments {
+  id uuid [pk]
+  order_id uuid [not null, ref: > orders.id]
+  provider varchar(30) [note: 'yandex / cdek / dgis']
+  external_id varchar(120) [note: 'Номер заявки у курьера']
+  status varchar(30) [not null, note: 'accepted / courier_assigned / in_transit / delivered / failed / returned']
+  courier_name varchar(150)
+  courier_phone varchar(20)
+  eta_minutes integer
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+// ---------------------------------------------------------------- ЛОЯЛЬНОСТЬ
+
+Table loyalty_accounts {
+  id uuid [pk]
+  user_id uuid [not null, unique, ref: > users.id]
+  balance integer [not null, default: 0]
+  level varchar(20) [not null, default: 'basic', note: 'basic / silver / gold / platinum']
+  cashback_percent numeric(4,2) [not null, default: 3]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'balance >= 0 — проверяется на уровне приложения и БД'
+}
+
+Table loyalty_transactions {
+  id uuid [pk]
+  account_id uuid [not null, ref: > loyalty_accounts.id]
+  order_id uuid [ref: > orders.id]
+  type varchar(20) [not null, note: 'accrual / redemption / expiration / adjustment']
+  points integer [not null]
+  reason varchar(300)
+  created_at timestamptz [not null, default: `now()`]
+}
+
+// ---------------------------------------------------------------- ДОНАТЫ
+
+Table shelters {
+  id uuid [pk]
+  name varchar(200) [not null]
+  city varchar(120) [not null]
+  description text
+  logo_url varchar(500)
+  bank_details varchar(500) [note: 'Реквизиты для перечисления']
+  is_verified boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table donations {
+  id uuid [pk]
+  user_id uuid [ref: > users.id, note: 'NULL для анонимного доната']
+  shelter_id uuid [not null, ref: > shelters.id]
+  amount numeric(10,2) [not null]
+  status payment_status [not null, default: 'pending']
+  comment varchar(300)
+  created_at timestamptz [not null, default: `now()`]
+  paid_at timestamptz
+
+  Note: 'amount >= 100 — минимальная сумма доната'
+}
+
+Table donation_subscriptions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  shelter_id uuid [not null, ref: > shelters.id]
+  monthly_amount numeric(10,2) [not null]
+  billing_day smallint [not null, default: 1, note: 'День месяца 1..28']
+  status varchar(20) [not null, default: 'pending', note: 'pending / active / paused / cancelled']
+  next_billing_date date
+  last_payment_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, shelter_id) [unique, note: 'Одна активная подписка на приют']
+  }
+
+  Note: 'monthly_amount >= 100 — минимальная сумма подписки'
+}
+
+// ---------------------------------------------------------------- МАРКЕТПЛЕЙС ЖИВОТНЫХ
+
+Table pet_listings {
+  id uuid [pk]
+  breeder_id uuid [not null, ref: > breeder_profiles.id]
+  status listing_status [not null, default: 'draft']
+  species animal_species [not null]
+  breed varchar(150) [not null]
+  price numeric(10,2) [not null]
+  description text [not null]
+  city varchar(120) [not null]
+  birth_date date
+  sex varchar(10) [note: 'male / female']
+  has_pedigree boolean [not null, default: false]
+  has_vet_passport boolean [not null, default: false]
+  vaccinated boolean [not null, default: false]
+  photos jsonb [not null, note: 'Массив URL, 1..10 фото']
+  contact_phone varchar(16) [not null]
+  is_promoted boolean [not null, default: false]
+  promoted_until timestamptz
+  reserved_until timestamptz [note: 'Бронь на 24 часа']
+  published_at timestamptz
+  expires_at timestamptz [note: 'Автоархивация объявления']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (species, breed)
+    (status, city)
+    (breeder_id)
+  }
+}
+
+Table listing_moderation {
+  id uuid [pk]
+  listing_id uuid [not null, ref: > pet_listings.id]
+  status varchar(30) [not null, note: 'pending_moderation / auto_rejected / needs_review / approved / rejected']
+  checks jsonb [note: 'Результаты автопроверок: фото нейросетью, стоп-слова, ветпаспорт']
+  decision moderation_decision
+  decision_reason varchar(1000)
+  moderator_id uuid [ref: > users.id]
+  sla_deadline timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  decided_at timestamptz
+}
+
+Table listing_reports {
+  id uuid [pk]
+  listing_id uuid [not null, ref: > pet_listings.id]
+  reporter_id uuid [ref: > users.id]
+  reason varchar(30) [not null, note: 'fraud / animal_cruelty / wrong_data / spam / other']
+  comment varchar(1000)
+  status varchar(20) [not null, default: 'new', note: 'new / in_review / resolved / dismissed']
+  created_at timestamptz [not null, default: `now()`]
+}
+
+// ---------------------------------------------------------------- ПАРТНЁРЫ И ЗАПИСЬ
+
+Table partners {
+  id uuid [pk]
+  name varchar(200) [not null]
+  type partner_type [not null]
+  city varchar(120) [not null]
+  address varchar(300) [not null]
+  phone varchar(20)
+  latitude numeric(9,6)
+  longitude numeric(9,6)
+  rating numeric(2,1) [not null, default: 0]
+  review_count integer [not null, default: 0]
+  is_verified boolean [not null, default: false]
+  online_booking boolean [not null, default: true]
+  mis_provider varchar(50) [note: 'Код интеграции с МИС, если есть']
+}
+
+Table partner_services {
+  id uuid [pk]
+  partner_id uuid [not null, ref: > partners.id]
+  name varchar(200) [not null]
+  duration_minutes integer [not null]
+  price numeric(10,2) [not null]
+  description text
+  is_active boolean [not null, default: true]
+}
+
+Table appointments {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  partner_id uuid [not null, ref: > partners.id]
+  service_id uuid [not null, ref: > partner_services.id]
+  start_at timestamptz [not null]
+  status appointment_status [not null, default: 'booked']
+  pet_name varchar(100)
+  contact_phone varchar(16) [not null]
+  price numeric(10,2) [not null]
+  payment_status varchar(20) [not null, default: 'not_required', note: 'not_required / pending / paid']
+  external_appointment_id varchar(120) [note: 'ID записи в МИС партнёра']
+  comment varchar(500)
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (partner_id, start_at)
+  }
+}
+
+// ---------------------------------------------------------------- СЕРВИСНЫЕ
+
+Table notifications {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  type varchar(30) [not null, note: 'order_status / payment / donation / appointment / listing_moderation / promo / loyalty']
+  title varchar(200) [not null]
+  body text [not null]
+  channel varchar(20) [note: 'push / sms / email']
+  is_read boolean [not null, default: false]
+  payload jsonb
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, is_read, created_at)
+  }
+}
+
+Table sync_runs {
+  id uuid [pk]
+  type varchar(30) [not null, note: 'products / stock / invoices / payments']
+  status varchar(20) [not null, note: 'running / success / failed / partial']
+  started_at timestamptz [not null, default: `now()`]
+  finished_at timestamptz
+  processed integer [not null, default: 0]
+  errors integer [not null, default: 0]
+  details jsonb
+}
