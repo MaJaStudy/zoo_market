@@ -1,270 +1,296 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
-                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
-                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
-                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                  id="Definitions_ZooMarket"
-                  targetNamespace="http://zoomarket.ru/bpmn"
-                  exporter="Zoo Market"
-                  exporterVersion="1.0">
-  <bpmn:process id="Process_ListingModeration" name="Модерация объявления о продаже животного" isExecutable="false">
-    <bpmn:laneSet id="LaneSet_1">
-      <bpmn:lane id="Lane_Breeder" name="Заводчик">
-        <bpmn:flowNodeRef>StartEvent_Submitted</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Task_Submit</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Task_Fix</bpmn:flowNodeRef>
-      </bpmn:lane>
-      <bpmn:lane id="Lane_System" name="Система Zoo Market">
-        <bpmn:flowNodeRef>Task_CheckUser</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Task_CheckContent</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Task_CheckPhotos</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Gateway_AutoChecks</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Task_AutoReject</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Gateway_NeedManualReview</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Task_Publish</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>EndEvent_Published</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>EndEvent_Rejected</bpmn:flowNodeRef>
-      </bpmn:lane>
-      <bpmn:lane id="Lane_Moderator" name="Модератор">
-        <bpmn:flowNodeRef>Task_ManualReview</bpmn:flowNodeRef>
-        <bpmn:flowNodeRef>Gateway_Decision</bpmn:flowNodeRef>
-      </bpmn:lane>
-    </bpmn:laneSet>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             id="Definitions_ListingModeration"
+             targetNamespace="http://zoomarket.ru/bpmn/moderation">
 
-    <bpmn:startEvent id="StartEvent_Submitted" name="Объявление отправлено">
-      <bpmn:outgoing>Flow_Start_Submit</bpmn:outgoing>
-    </bpmn:startEvent>
+  <process id="Process_ListingModeration" name="Проверка объявления о продаже животного" isExecutable="false">
 
-    <bpmn:userTask id="Task_Submit" name="Отправить объявление на модерацию">
-      <bpmn:incoming>Flow_Start_Submit</bpmn:incoming>
-      <bpmn:incoming>Flow_Fix_Submit</bpmn:incoming>
-      <bpmn:outgoing>Flow_Submit_CheckUser</bpmn:outgoing>
-    </bpmn:userTask>
+    <startEvent id="StartEvent_ListingReceived" name="Получено объявление">
+      <outgoing>Flow_Start_ParBegin</outgoing>
+    </startEvent>
 
-    <bpmn:serviceTask id="Task_CheckUser" name="Проверить пользователя (чёрный список)">
-      <bpmn:incoming>Flow_Submit_CheckUser</bpmn:incoming>
-      <bpmn:outgoing>Flow_CheckUser_CheckContent</bpmn:outgoing>
-    </bpmn:serviceTask>
+    <parallelGateway id="Gateway_ParBegin" name="Начать проверки">
+      <incoming>Flow_Start_ParBegin</incoming>
+      <outgoing>Flow_ParBegin_Price</outgoing>
+      <outgoing>Flow_ParBegin_Desc</outgoing>
+      <outgoing>Flow_ParBegin_Photo</outgoing>
+      <outgoing>Flow_ParBegin_Species</outgoing>
+      <outgoing>Flow_ParBegin_Passport</outgoing>
+      <outgoing>Flow_ParBegin_Seller</outgoing>
+    </parallelGateway>
 
-    <bpmn:serviceTask id="Task_CheckContent" name="Проверить обязательные поля и стоп-слова">
-      <bpmn:incoming>Flow_CheckUser_CheckContent</bpmn:incoming>
-      <bpmn:outgoing>Flow_CheckContent_CheckPhotos</bpmn:outgoing>
-    </bpmn:serviceTask>
+    <serviceTask id="Task_CheckPrice" name="Проверить цену" implementation="##WebService">
+      <incoming>Flow_ParBegin_Price</incoming>
+      <outgoing>Flow_Price_ParEnd</outgoing>
+    </serviceTask>
 
-    <bpmn:serviceTask id="Task_CheckPhotos" name="Автопроверка фото (нейросеть)">
-      <bpmn:incoming>Flow_CheckContent_CheckPhotos</bpmn:incoming>
-      <bpmn:outgoing>Flow_CheckPhotos_AutoChecks</bpmn:outgoing>
-    </bpmn:serviceTask>
+    <serviceTask id="Task_CheckDesc" name="Проверить качество описания" implementation="##WebService">
+      <incoming>Flow_ParBegin_Desc</incoming>
+      <outgoing>Flow_Desc_ParEnd</outgoing>
+    </serviceTask>
 
-    <bpmn:exclusiveGateway id="Gateway_AutoChecks" name="Нарушения найдены?" default="Flow_Auto_No">
-      <bpmn:incoming>Flow_CheckPhotos_AutoChecks</bpmn:incoming>
-      <bpmn:outgoing>Flow_Auto_Yes_Reject</bpmn:outgoing>
-      <bpmn:outgoing>Flow_Auto_No</bpmn:outgoing>
-    </bpmn:exclusiveGateway>
+    <serviceTask id="Task_CheckPhoto" name="Проверить фото" implementation="##WebService">
+      <incoming>Flow_ParBegin_Photo</incoming>
+      <outgoing>Flow_Photo_ParEnd</outgoing>
+    </serviceTask>
 
-    <bpmn:serviceTask id="Task_AutoReject" name="Автоотказ с указанием причины">
-      <bpmn:incoming>Flow_Auto_Yes_Reject</bpmn:incoming>
-      <bpmn:outgoing>Flow_AutoReject_Rejected</bpmn:outgoing>
-    </bpmn:serviceTask>
+    <serviceTask id="Task_CheckSpecies" name="Проверить вид животного" implementation="##WebService">
+      <incoming>Flow_ParBegin_Species</incoming>
+      <outgoing>Flow_Species_ParEnd</outgoing>
+    </serviceTask>
 
-    <bpmn:exclusiveGateway id="Gateway_NeedManualReview" name="Нужна ручная проверка?" default="Flow_Manual_No">
-      <bpmn:incoming>Flow_Auto_No</bpmn:incoming>
-      <bpmn:outgoing>Flow_Manual_Yes</bpmn:outgoing>
-      <bpmn:outgoing>Flow_Manual_No</bpmn:outgoing>
-    </bpmn:exclusiveGateway>
+    <serviceTask id="Task_CheckPassport" name="Проверить ветпаспорт" implementation="##WebService">
+      <incoming>Flow_ParBegin_Passport</incoming>
+      <outgoing>Flow_Passport_ParEnd</outgoing>
+    </serviceTask>
 
-    <bpmn:userTask id="Task_ManualReview" name="Проверить объявление вручную (ветпаспорт, фото, описание)">
-      <bpmn:incoming>Flow_Manual_Yes</bpmn:incoming>
-      <bpmn:outgoing>Flow_Review_Decision</bpmn:outgoing>
-    </bpmn:userTask>
+    <serviceTask id="Task_CheckSeller" name="Проверить продавца на мошенничество" implementation="##WebService">
+      <incoming>Flow_ParBegin_Seller</incoming>
+      <outgoing>Flow_Seller_ParEnd</outgoing>
+    </serviceTask>
 
-    <bpmn:exclusiveGateway id="Gateway_Decision" name="Решение модератора">
-      <bpmn:incoming>Flow_Review_Decision</bpmn:incoming>
-      <bpmn:outgoing>Flow_Decision_Approve</bpmn:outgoing>
-      <bpmn:outgoing>Flow_Decision_Reject</bpmn:outgoing>
-      <bpmn:outgoing>Flow_Decision_Changes</bpmn:outgoing>
-    </bpmn:exclusiveGateway>
+    <parallelGateway id="Gateway_ParEnd" name="Собрать результаты">
+      <incoming>Flow_Price_ParEnd</incoming>
+      <incoming>Flow_Desc_ParEnd</incoming>
+      <incoming>Flow_Photo_ParEnd</incoming>
+      <incoming>Flow_Species_ParEnd</incoming>
+      <incoming>Flow_Passport_ParEnd</incoming>
+      <incoming>Flow_Seller_ParEnd</incoming>
+      <outgoing>Flow_ParEnd_Decision</outgoing>
+    </parallelGateway>
 
-    <bpmn:serviceTask id="Task_Publish" name="Опубликовать объявление и уведомить заводчика">
-      <bpmn:incoming>Flow_Manual_No</bpmn:incoming>
-      <bpmn:incoming>Flow_Decision_Approve</bpmn:incoming>
-      <bpmn:outgoing>Flow_Publish_Published</bpmn:outgoing>
-    </bpmn:serviceTask>
+    <exclusiveGateway id="Gateway_AllPassed" name="Все проверки пройдены?" default="Flow_AllPassed_Yes">
+      <incoming>Flow_ParEnd_Decision</incoming>
+      <outgoing>Flow_AllPassed_Yes</outgoing>
+      <outgoing>Flow_AllPassed_No</outgoing>
+    </exclusiveGateway>
 
-    <bpmn:userTask id="Task_Fix" name="Доработать объявление по замечаниям">
-      <bpmn:incoming>Flow_Decision_Changes</bpmn:incoming>
-      <bpmn:outgoing>Flow_Fix_Submit</bpmn:outgoing>
-    </bpmn:userTask>
+    <serviceTask id="Task_Publish" name="Опубликовать объявление" implementation="##WebService">
+      <incoming>Flow_AllPassed_Yes</incoming>
+      <outgoing>Flow_Publish_EndOk</outgoing>
+    </serviceTask>
 
-    <bpmn:endEvent id="EndEvent_Published" name="Объявление опубликовано">
-      <bpmn:incoming>Flow_Publish_Published</bpmn:incoming>
-    </bpmn:endEvent>
+    <serviceTask id="Task_ReturnToSeller" name="Вернуть объявление продавцу с причиной" implementation="##WebService">
+      <incoming>Flow_AllPassed_No</incoming>
+      <outgoing>Flow_Return_EndNo</outgoing>
+    </serviceTask>
 
-    <bpmn:endEvent id="EndEvent_Rejected" name="Объявление отклонено">
-      <bpmn:incoming>Flow_AutoReject_Rejected</bpmn:incoming>
-      <bpmn:incoming>Flow_Decision_Reject</bpmn:incoming>
-    </bpmn:endEvent>
+    <endEvent id="EndEvent_Published" name="Объявление опубликовано">
+      <incoming>Flow_Publish_EndOk</incoming>
+    </endEvent>
 
-    <bpmn:sequenceFlow id="Flow_Start_Submit" sourceRef="StartEvent_Submitted" targetRef="Task_Submit" />
-    <bpmn:sequenceFlow id="Flow_Submit_CheckUser" sourceRef="Task_Submit" targetRef="Task_CheckUser" />
-    <bpmn:sequenceFlow id="Flow_CheckUser_CheckContent" sourceRef="Task_CheckUser" targetRef="Task_CheckContent" />
-    <bpmn:sequenceFlow id="Flow_CheckContent_CheckPhotos" sourceRef="Task_CheckContent" targetRef="Task_CheckPhotos" />
-    <bpmn:sequenceFlow id="Flow_CheckPhotos_AutoChecks" sourceRef="Task_CheckPhotos" targetRef="Gateway_AutoChecks" />
-    <bpmn:sequenceFlow id="Flow_Auto_Yes_Reject" name="Да" sourceRef="Gateway_AutoChecks" targetRef="Task_AutoReject">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">violationsFound == true</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="Flow_Auto_No" name="Нет" sourceRef="Gateway_AutoChecks" targetRef="Gateway_NeedManualReview">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">violationsFound == false</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="Flow_AutoReject_Rejected" sourceRef="Task_AutoReject" targetRef="EndEvent_Rejected" />
-    <bpmn:sequenceFlow id="Flow_Manual_Yes" name="Да (риск)" sourceRef="Gateway_NeedManualReview" targetRef="Task_ManualReview">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">riskScore &gt;= threshold</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="Flow_Manual_No" name="Нет" sourceRef="Gateway_NeedManualReview" targetRef="Task_Publish">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">riskScore &lt; threshold</bpmn:conditionExpression>
-    </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="Flow_Review_Decision" sourceRef="Task_ManualReview" targetRef="Gateway_Decision" />
-    <bpmn:sequenceFlow id="Flow_Decision_Approve" name="Одобрить" sourceRef="Gateway_Decision" targetRef="Task_Publish" />
-    <bpmn:sequenceFlow id="Flow_Decision_Reject" name="Отклонить" sourceRef="Gateway_Decision" targetRef="EndEvent_Rejected" />
-    <bpmn:sequenceFlow id="Flow_Decision_Changes" name="На доработку" sourceRef="Gateway_Decision" targetRef="Task_Fix" />
-    <bpmn:sequenceFlow id="Flow_Fix_Submit" sourceRef="Task_Fix" targetRef="Task_Submit" />
-    <bpmn:sequenceFlow id="Flow_Publish_Published" sourceRef="Task_Publish" targetRef="EndEvent_Published" />
-  </bpmn:process>
+    <endEvent id="EndEvent_Returned" name="Возвращено продавцу">
+      <incoming>Flow_Return_EndNo</incoming>
+    </endEvent>
 
-  <bpmndi:BPMNDiagram id="BPMNDiagram_Moderation">
-    <bpmndi:BPMNPlane id="BPMNPlane_Moderation" bpmnElement="Process_ListingModeration">
-      <bpmndi:BPMNEdge id="Edge_Start_Submit" bpmnElement="Flow_Start_Submit">
-        <di:waypoint x="256" y="180" />
-        <di:waypoint x="300" y="180" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Submit_CheckUser" bpmnElement="Flow_Submit_CheckUser">
-        <di:waypoint x="355" y="220" />
-        <di:waypoint x="355" y="360" />
-        <di:waypoint x="460" y="360" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_CheckUser_CheckContent" bpmnElement="Flow_CheckUser_CheckContent">
-        <di:waypoint x="570" y="360" />
-        <di:waypoint x="610" y="360" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_CheckContent_CheckPhotos" bpmnElement="Flow_CheckContent_CheckPhotos">
-        <di:waypoint x="720" y="360" />
-        <di:waypoint x="760" y="360" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_CheckPhotos_AutoChecks" bpmnElement="Flow_CheckPhotos_AutoChecks">
-        <di:waypoint x="870" y="360" />
-        <di:waypoint x="920" y="360" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Auto_Yes_Reject" bpmnElement="Flow_Auto_Yes_Reject">
-        <di:waypoint x="945" y="385" />
-        <di:waypoint x="945" y="407" />
-        <di:waypoint x="975" y="407" />
-        <di:waypoint x="975" y="430" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Auto_No" bpmnElement="Flow_Auto_No">
-        <di:waypoint x="970" y="360" />
-        <di:waypoint x="1020" y="360" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_AutoReject_Rejected" bpmnElement="Flow_AutoReject_Rejected">
-        <di:waypoint x="1030" y="470" />
-        <di:waypoint x="1150" y="470" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Manual_Yes" bpmnElement="Flow_Manual_Yes">
-        <di:waypoint x="1045" y="385" />
-        <di:waypoint x="1045" y="600" />
-        <di:waypoint x="955" y="600" />
-        <di:waypoint x="955" y="660" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Manual_No" bpmnElement="Flow_Manual_No">
-        <di:waypoint x="1070" y="360" />
-        <di:waypoint x="1140" y="360" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Review_Decision" bpmnElement="Flow_Review_Decision">
-        <di:waypoint x="1010" y="700" />
-        <di:waypoint x="1060" y="700" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Decision_Approve" bpmnElement="Flow_Decision_Approve">
-        <di:waypoint x="1085" y="675" />
-        <di:waypoint x="1085" y="455" />
-        <di:waypoint x="1195" y="455" />
-        <di:waypoint x="1195" y="400" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Decision_Reject" bpmnElement="Flow_Decision_Reject">
-        <di:waypoint x="1110" y="700" />
-        <di:waypoint x="1130" y="700" />
-        <di:waypoint x="1130" y="470" />
-        <di:waypoint x="1150" y="470" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Decision_Changes" bpmnElement="Flow_Decision_Changes">
-        <di:waypoint x="1085" y="725" />
-        <di:waypoint x="1085" y="780" />
-        <di:waypoint x="1480" y="780" />
-        <di:waypoint x="1480" y="180" />
-        <di:waypoint x="1460" y="180" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Fix_Submit" bpmnElement="Flow_Fix_Submit">
-        <di:waypoint x="1405" y="140" />
-        <di:waypoint x="1405" y="100" />
-        <di:waypoint x="355" y="100" />
-        <di:waypoint x="355" y="140" />
-      </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Edge_Publish_Published" bpmnElement="Flow_Publish_Published">
-        <di:waypoint x="1250" y="360" />
-        <di:waypoint x="1310" y="360" />
+    <sequenceFlow id="Flow_Start_ParBegin" sourceRef="StartEvent_ListingReceived" targetRef="Gateway_ParBegin" />
+    <sequenceFlow id="Flow_ParBegin_Price" sourceRef="Gateway_ParBegin" targetRef="Task_CheckPrice" />
+    <sequenceFlow id="Flow_ParBegin_Desc" sourceRef="Gateway_ParBegin" targetRef="Task_CheckDesc" />
+    <sequenceFlow id="Flow_ParBegin_Photo" sourceRef="Gateway_ParBegin" targetRef="Task_CheckPhoto" />
+    <sequenceFlow id="Flow_ParBegin_Species" sourceRef="Gateway_ParBegin" targetRef="Task_CheckSpecies" />
+    <sequenceFlow id="Flow_ParBegin_Passport" sourceRef="Gateway_ParBegin" targetRef="Task_CheckPassport" />
+    <sequenceFlow id="Flow_ParBegin_Seller" sourceRef="Gateway_ParBegin" targetRef="Task_CheckSeller" />
+    <sequenceFlow id="Flow_Price_ParEnd" sourceRef="Task_CheckPrice" targetRef="Gateway_ParEnd" />
+    <sequenceFlow id="Flow_Desc_ParEnd" sourceRef="Task_CheckDesc" targetRef="Gateway_ParEnd" />
+    <sequenceFlow id="Flow_Photo_ParEnd" sourceRef="Task_CheckPhoto" targetRef="Gateway_ParEnd" />
+    <sequenceFlow id="Flow_Species_ParEnd" sourceRef="Task_CheckSpecies" targetRef="Gateway_ParEnd" />
+    <sequenceFlow id="Flow_Passport_ParEnd" sourceRef="Task_CheckPassport" targetRef="Gateway_ParEnd" />
+    <sequenceFlow id="Flow_Seller_ParEnd" sourceRef="Task_CheckSeller" targetRef="Gateway_ParEnd" />
+    <sequenceFlow id="Flow_ParEnd_Decision" sourceRef="Gateway_ParEnd" targetRef="Gateway_AllPassed" />
+    <sequenceFlow id="Flow_AllPassed_Yes" name="Да" sourceRef="Gateway_AllPassed" targetRef="Task_Publish" />
+    <sequenceFlow id="Flow_AllPassed_No" name="Нет" sourceRef="Gateway_AllPassed" targetRef="Task_ReturnToSeller" />
+    <sequenceFlow id="Flow_Publish_EndOk" sourceRef="Task_Publish" targetRef="EndEvent_Published" />
+    <sequenceFlow id="Flow_Return_EndNo" sourceRef="Task_ReturnToSeller" targetRef="EndEvent_Returned" />
+
+  </process>
+
+  <collaboration id="Collaboration_Moderation" isClosed="false">
+    <participant id="Participant_Moderation" name="Zoo Market — модерация объявлений" processRef="Process_ListingModeration" />
+  </collaboration>
+
+  <bpmndi:BPMNDiagram id="BPMNDiagram_ListingModeration">
+    <bpmndi:BPMNPlane id="BPMNPlane_Moderation" bpmnElement="Collaboration_Moderation">
+
+      <bpmndi:BPMNShape id="Participant_Moderation_di" bpmnElement="Participant_Moderation" isHorizontal="true">
+        <dc:Bounds x="110" y="30" width="1370" height="900.83" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="StartEvent_ListingReceived_di" bpmnElement="StartEvent_ListingReceived">
+        <dc:Bounds x="202" y="407.83" width="36" height="36" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Gateway_ParBegin_di" bpmnElement="Gateway_ParBegin">
+        <dc:Bounds x="355" y="400.83" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="330" y="368" width="100" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_CheckPrice_di" bpmnElement="Task_CheckPrice">
+        <dc:Bounds x="500" y="109.17" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_CheckDesc_di" bpmnElement="Task_CheckDesc">
+        <dc:Bounds x="500" y="247.5" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_CheckPhoto_di" bpmnElement="Task_CheckPhoto">
+        <dc:Bounds x="500" y="385.83" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_CheckSpecies_di" bpmnElement="Task_CheckSpecies">
+        <dc:Bounds x="500" y="524.17" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_CheckPassport_di" bpmnElement="Task_CheckPassport">
+        <dc:Bounds x="500" y="662.5" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_CheckSeller_di" bpmnElement="Task_CheckSeller">
+        <dc:Bounds x="500" y="800.83" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Gateway_ParEnd_di" bpmnElement="Gateway_ParEnd">
+        <dc:Bounds x="745" y="400.83" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="720" y="368" width="100" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Gateway_AllPassed_di" bpmnElement="Gateway_AllPassed" isMarkerVisible="true">
+        <dc:Bounds x="905" y="400.83" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="890" y="365" width="80" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_Publish_di" bpmnElement="Task_Publish">
+        <dc:Bounds x="1050" y="385.83" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Task_ReturnToSeller_di" bpmnElement="Task_ReturnToSeller">
+        <dc:Bounds x="1050" y="524.17" width="150" height="80" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="EndEvent_Published_di" bpmnElement="EndEvent_Published">
+        <dc:Bounds x="1302" y="407.83" width="36" height="36" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="EndEvent_Returned_di" bpmnElement="EndEvent_Returned">
+        <dc:Bounds x="1302" y="546.17" width="36" height="36" />
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Flow_Start_ParBegin_di" bpmnElement="Flow_Start_ParBegin">
+        <di:waypoint x="238" y="425.83" />
+        <di:waypoint x="355" y="425.83" />
       </bpmndi:BPMNEdge>
 
-      <bpmndi:BPMNShape id="Shape_Lane_Breeder" bpmnElement="Lane_Breeder">
-        <dc:Bounds x="160" y="80" width="1400" height="200" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Lane_System" bpmnElement="Lane_System">
-        <dc:Bounds x="160" y="280" width="1400" height="320" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Lane_Moderator" bpmnElement="Lane_Moderator">
-        <dc:Bounds x="160" y="600" width="1400" height="220" />
-      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_ParBegin_Price_di" bpmnElement="Flow_ParBegin_Price">
+        <di:waypoint x="380" y="400.83" />
+        <di:waypoint x="380" y="149.17" />
+        <di:waypoint x="500" y="149.17" />
+      </bpmndi:BPMNEdge>
 
-      <bpmndi:BPMNShape id="Shape_StartEvent_Submitted" bpmnElement="StartEvent_Submitted">
-        <dc:Bounds x="220" y="162" width="36" height="36" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_Submit" bpmnElement="Task_Submit">
-        <dc:Bounds x="300" y="140" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_Fix" bpmnElement="Task_Fix">
-        <dc:Bounds x="1350" y="140" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_CheckUser" bpmnElement="Task_CheckUser">
-        <dc:Bounds x="460" y="320" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_CheckContent" bpmnElement="Task_CheckContent">
-        <dc:Bounds x="610" y="320" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_CheckPhotos" bpmnElement="Task_CheckPhotos">
-        <dc:Bounds x="760" y="320" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Gateway_AutoChecks" bpmnElement="Gateway_AutoChecks" isMarkerVisible="true">
-        <dc:Bounds x="920" y="335" width="50" height="50" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_AutoReject" bpmnElement="Task_AutoReject">
-        <dc:Bounds x="920" y="430" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Gateway_NeedManualReview" bpmnElement="Gateway_NeedManualReview" isMarkerVisible="true">
-        <dc:Bounds x="1020" y="335" width="50" height="50" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_Publish" bpmnElement="Task_Publish">
-        <dc:Bounds x="1140" y="320" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Task_ManualReview" bpmnElement="Task_ManualReview">
-        <dc:Bounds x="900" y="660" width="110" height="80" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_Gateway_Decision" bpmnElement="Gateway_Decision" isMarkerVisible="true">
-        <dc:Bounds x="1060" y="675" width="50" height="50" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_EndEvent_Published" bpmnElement="EndEvent_Published">
-        <dc:Bounds x="1310" y="342" width="36" height="36" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_EndEvent_Rejected" bpmnElement="EndEvent_Rejected">
-        <dc:Bounds x="1150" y="452" width="36" height="36" />
-      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_ParBegin_Desc_di" bpmnElement="Flow_ParBegin_Desc">
+        <di:waypoint x="380" y="400.83" />
+        <di:waypoint x="380" y="287.5" />
+        <di:waypoint x="500" y="287.5" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_ParBegin_Photo_di" bpmnElement="Flow_ParBegin_Photo">
+        <di:waypoint x="405" y="425.83" />
+        <di:waypoint x="500" y="425.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_ParBegin_Species_di" bpmnElement="Flow_ParBegin_Species">
+        <di:waypoint x="380" y="450.83" />
+        <di:waypoint x="380" y="564.17" />
+        <di:waypoint x="500" y="564.17" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_ParBegin_Passport_di" bpmnElement="Flow_ParBegin_Passport">
+        <di:waypoint x="380" y="450.83" />
+        <di:waypoint x="380" y="702.5" />
+        <di:waypoint x="500" y="702.5" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_ParBegin_Seller_di" bpmnElement="Flow_ParBegin_Seller">
+        <di:waypoint x="380" y="450.83" />
+        <di:waypoint x="380" y="840.83" />
+        <di:waypoint x="500" y="840.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Price_ParEnd_di" bpmnElement="Flow_Price_ParEnd">
+        <di:waypoint x="650" y="149.17" />
+        <di:waypoint x="770" y="149.17" />
+        <di:waypoint x="770" y="400.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Desc_ParEnd_di" bpmnElement="Flow_Desc_ParEnd">
+        <di:waypoint x="650" y="287.5" />
+        <di:waypoint x="770" y="287.5" />
+        <di:waypoint x="770" y="400.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Photo_ParEnd_di" bpmnElement="Flow_Photo_ParEnd">
+        <di:waypoint x="650" y="425.83" />
+        <di:waypoint x="745" y="425.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Species_ParEnd_di" bpmnElement="Flow_Species_ParEnd">
+        <di:waypoint x="650" y="564.17" />
+        <di:waypoint x="770" y="564.17" />
+        <di:waypoint x="770" y="450.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Passport_ParEnd_di" bpmnElement="Flow_Passport_ParEnd">
+        <di:waypoint x="650" y="702.5" />
+        <di:waypoint x="770" y="702.5" />
+        <di:waypoint x="770" y="450.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Seller_ParEnd_di" bpmnElement="Flow_Seller_ParEnd">
+        <di:waypoint x="650" y="840.83" />
+        <di:waypoint x="770" y="840.83" />
+        <di:waypoint x="770" y="450.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_ParEnd_Decision_di" bpmnElement="Flow_ParEnd_Decision">
+        <di:waypoint x="795" y="425.83" />
+        <di:waypoint x="905" y="425.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_AllPassed_Yes_di" bpmnElement="Flow_AllPassed_Yes">
+        <di:waypoint x="955" y="425.83" />
+        <di:waypoint x="1050" y="425.83" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="990" y="428" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_AllPassed_No_di" bpmnElement="Flow_AllPassed_No">
+        <di:waypoint x="930" y="450.83" />
+        <di:waypoint x="930" y="564.17" />
+        <di:waypoint x="1050" y="564.17" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="905" y="500" width="25" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Publish_EndOk_di" bpmnElement="Flow_Publish_EndOk">
+        <di:waypoint x="1200" y="425.83" />
+        <di:waypoint x="1302" y="425.83" />
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Flow_Return_EndNo_di" bpmnElement="Flow_Return_EndNo">
+        <di:waypoint x="1200" y="564.17" />
+        <di:waypoint x="1302" y="564.17" />
+      </bpmndi:BPMNEdge>
+
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>
-</bpmn:definitions>
+
+</definitions>
